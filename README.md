@@ -4,6 +4,12 @@ A plan-and-execute AI agent in Python, built to learn the engineering behind age
 
 You give it a task. It plans a short roadmap, works each step with tools, replans when a step fails for a fixable reason, stops when it should not continue, and writes a final answer from what actually happened. Breadth is not the goal: it should do a few things accurately.
 
+## Disclaimer
+
+flute is a work in progress. Expect rough edges and breaking changes.
+
+flute can send emails, write files and create pages on your behalf, and it relies on language models that make mistakes. Its guardrails reduce risk but do not remove it. You are responsible for every action you approve and for how you configure it, including the credentials you give it. The software is provided as is, without warranty of any kind, and the author is not liable for any damage, data loss, cost or other consequence of using it.
+
 ## Run
 
 ```

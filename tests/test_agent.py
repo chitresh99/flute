@@ -129,7 +129,7 @@ def test_declined_tool_is_refused_without_asking(make_agent):
     args = {"to": "a@b.com", "subject": "s", "body": "b"}
     agent.run_tool("send_email", args)
     out, ok = agent.run_tool("send_email", {**args, "subject": "different"})
-    assert not ok and "already declined" in out
+    assert not ok and "declined" in out and "cannot be used again" in out
     assert ui.events.count("confirm:send_email") == 1
 
 
@@ -211,3 +211,22 @@ def test_writer_failure_falls_back_to_raw_results(make_agent):
     res = agent.run("x")  # script runs out at the writer call -> LLMError
     assert "r1" in res.answer and not res.stopped
     assert any(e.startswith("warn:Could not write") for e in ui.events)
+
+
+def test_unavailable_tool_ends_the_run(make_agent, monkeypatch):
+    import smtplib
+
+    class Dead:
+        def __init__(self, *a, **k):
+            raise smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+    monkeypatch.setattr(smtplib, "SMTP", Dead)
+    plan = json.dumps({"goal": "g", "steps": [{"title": "Send", "instructions": "x", "tools": ["send_email"]}]})
+    agent, ui, _ = make_agent([
+        plan,
+        '{"action": "send_email", "args": {"to": "a@b.com", "subject": "s", "body": "b"}}',
+        '{"action": "finish_step", "args": {"result": "could not connect", "success": false}}',
+        "Email could not be sent: the mail server is unreachable.",
+    ], approve=True, **SMTP)
+    res = agent.run("email a@b.com")
+    assert res.plan.steps[0].terminal and "replan" not in ui.events
+    assert ui.events.count("confirm:send_email") == 1

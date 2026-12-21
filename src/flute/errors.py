@@ -21,5 +21,10 @@ class BudgetExceeded(FluteError):
     """The run used up its time or model-call budget."""
 
 
+class ToolUnavailable(ToolError):
+    """The tool cannot work right now (bad credentials, unreachable server). Retrying in the
+    same run will not help, so the agent treats it as final."""
+
+
 class SecurityError(ToolError):
     """A guardrail blocked an action. Also fed back to the model."""

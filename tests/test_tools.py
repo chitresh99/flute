@@ -106,3 +106,36 @@ def test_retry_delay_honours_retry_after():
     assert retry_delay(1, "500") == 60.0          # capped
     assert 0 < retry_delay(1, None) <= 2          # backoff with jitter
     assert 0 < retry_delay(1, "Wed, 21 Oct 2026 07:28:00 GMT") <= 2  # date form falls back
+
+
+# --- SMTP "Connection unexpectedly closed", approved three times -----------------------
+
+class _DeadSMTP:
+    def __init__(self, *a, **k):
+        import smtplib
+        raise smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+
+
+def test_dead_smtp_connection_is_unavailable_and_asked_once(make_agent, monkeypatch):
+    import smtplib
+    monkeypatch.setattr(smtplib, "SMTP", _DeadSMTP)
+    agent, ui, _ = make_agent(approve=True, smtp_host="smtp.gmail.com", smtp_user="u",
+                              smtp_password="p" * 10, smtp_from="u@x.com")
+    args = {"to": "a@b.com", "subject": "s", "body": "b"}
+    out, ok = agent.run_tool("send_email", args)
+    assert not ok and "Could not connect to smtp.gmail.com:587" in out
+    out2, ok2 = agent.run_tool("send_email", args)
+    assert not ok2 and "cannot be used again" in out2
+    assert ui.events.count("confirm:send_email") == 1
+
+
+def test_check_reports_smtp_failure_without_sending(monkeypatch):
+    import smtplib
+
+    from flute.config import Config
+    from flute.doctor import run_checks
+    monkeypatch.setattr(smtplib, "SMTP", _DeadSMTP)
+    cfg = Config(openrouter_api_key="k" * 20, smtp_host="smtp.gmail.com", smtp_user="u",
+                 smtp_password="p" * 10, smtp_from="u@x.com")
+    email = next(c for c in run_checks(cfg) if c.name == "Email (SMTP)")
+    assert email.ok is False and "Could not connect" in email.detail

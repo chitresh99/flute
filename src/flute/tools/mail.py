@@ -2,17 +2,49 @@
 
 from __future__ import annotations
 
+import contextlib
 import mimetypes
 import re
 import smtplib
+import socket
+import ssl
 from email.message import EmailMessage
+from typing import Iterator
 
-from flute.errors import SecurityError, ToolError
+from flute.config import Config
+from flute.errors import SecurityError, ToolError, ToolUnavailable
 from flute.tools.base import Param, Tool, ToolContext
 
 
 # RFC 2606 / 6761 reserved names. A model that invents a recipient almost always lands here.
 _RESERVED = ("@example.com", "@example.org", "@example.net", ".example", ".test", ".invalid", ".localhost")
+
+
+@contextlib.contextmanager
+def smtp_session(cfg: Config) -> Iterator[smtplib.SMTP]:
+    """Open an authenticated SMTP session. Connection and login problems are ToolUnavailable:
+    they come from configuration or the network, and a retry in the same run cannot fix them."""
+    where = f"{cfg.smtp_host}:{cfg.smtp_port}"
+    try:
+        if cfg.smtp_port == 465:
+            s: smtplib.SMTP = smtplib.SMTP_SSL(cfg.smtp_host, cfg.smtp_port, timeout=30)
+        else:
+            s = smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=30)
+            s.starttls()
+        s.login(cfg.smtp_user, cfg.smtp_password)
+    except smtplib.SMTPAuthenticationError as e:
+        raise ToolUnavailable(f"{where} rejected the login ({e.smtp_code}). For Gmail, SMTP_PASSWORD must be "
+                              "an App Password, and SMTP_USER the full address.") from e
+    except (smtplib.SMTPServerDisconnected, smtplib.SMTPConnectError, ConnectionError,
+            socket.gaierror, TimeoutError, ssl.SSLError, OSError) as e:
+        raise ToolUnavailable(f"Could not connect to {where} ({e}). Port 587 uses STARTTLS and 465 uses SSL; "
+                              "check SMTP_HOST and SMTP_PORT, and whether this network blocks them. "
+                              "Run `uv run flute --check` to test.") from e
+    try:
+        yield s
+    finally:
+        with contextlib.suppress(Exception):
+            s.quit()
 
 
 def tools(ctx: ToolContext) -> list[Tool]:
@@ -47,18 +79,15 @@ def tools(ctx: ToolContext) -> list[Tool]:
             ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
             maintype, subtype = ctype.split("/", 1)
             msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=p.name)
-        try:
-            if cfg.smtp_port == 465:
-                with smtplib.SMTP_SSL(cfg.smtp_host, cfg.smtp_port, timeout=30) as s:
-                    s.login(cfg.smtp_user, cfg.smtp_password)
-                    s.send_message(msg)
-            else:
-                with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=30) as s:
-                    s.starttls()
-                    s.login(cfg.smtp_user, cfg.smtp_password)
-                    s.send_message(msg)
-        except (smtplib.SMTPException, OSError) as e:
-            raise ToolError(f"Email failed: {e}") from e
+        with smtp_session(cfg) as s:
+            try:
+                s.send_message(msg)
+            except smtplib.SMTPRecipientsRefused as e:
+                raise ToolError(f"The server refused the recipient {addr}: {e}") from e
+            except smtplib.SMTPServerDisconnected as e:
+                raise ToolUnavailable(f"The mail server closed the connection while sending ({e}).") from e
+            except smtplib.SMTPException as e:
+                raise ToolError(f"Email failed: {e}") from e
         return f"Email sent to {addr} with subject {subject!r}."
 
     me = (f"When the user says 'me', the recipient is {cfg.user_email}." if cfg.user_email else

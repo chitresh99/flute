@@ -11,7 +11,7 @@ from typing import Any, Callable, ContextManager, Protocol
 from flute import APP, prompts
 from flute.audit import Audit
 from flute.config import Config
-from flute.errors import BudgetExceeded, LLMError, SecurityError, ToolError
+from flute.errors import BudgetExceeded, LLMError, SecurityError, ToolError, ToolUnavailable
 from flute.llm import LLM, LLMReply, assistant_message
 from flute.protocol import ask_json
 from flute.security import truncate, wrap_untrusted
@@ -65,8 +65,8 @@ class Agent:
     def __init__(self, cfg: Config, llm: LLM, ctx: ToolContext, ui: UI, audit: Audit) -> None:
         self.cfg, self.llm, self.ctx, self.ui, self.audit = cfg, llm, ctx, ui, audit
         self.tools = build_tools(ctx)
-        self._declined: set[str] = set()   # side-effect tools the user said no to in this run
-        self._last_kind = "ok"             # ok | error | blocked | declined
+        self._refused: dict[str, str] = {}  # tool -> why it must not run again this task (declined, unavailable)
+        self._last_kind = "ok"              # ok | error | blocked | declined | unavailable
         self._t0 = time.monotonic()
         self._calls0 = 0
 
@@ -174,20 +174,21 @@ class Agent:
         from one that retrying or replanning must not try to get around."""
         tool = self.tools[name]
         self._last_kind = "error"
+        if name in self._refused:
+            # A "no" or a dead connection covers the whole run. Without this the replanner
+            # asked for approval again, three times, for an email that could not be sent.
+            self._last_kind = self._refused[name].split(":", 1)[0]
+            return (f"ERROR: {name} cannot be used again in this task ({self._refused[name]}). "
+                    "Do not retry. Finish the step and report it."), False
         try:
             clean = tool.validate(args)
             if tool.side_effect:
-                if name in self._declined:
-                    # A "no" covers the whole run. Without this the replanner asked again.
-                    self._last_kind = "declined"
-                    return (f"ERROR: the user already declined {name} in this task. "
-                            "Do not ask again. Finish the step and report it."), False
                 if tool.precheck:
                     tool.precheck(**clean)  # never ask the user to approve something a guardrail will refuse
                 approved = self.ui.confirm(name, self.ctx.redactor.redact_obj(clean))
                 self.audit.log("approval", tool=name, approved=approved, args=clean)
                 if not approved:
-                    self._declined.add(name)
+                    self._refused[name] = "declined: the user said no"
                     self._last_kind = "declined"
                     return ("The user DECLINED this action. Do not retry it; "
                             "finish the step and report that it was declined."), False
@@ -197,6 +198,10 @@ class Agent:
         except SecurityError as e:
             out, ok = f"ERROR: {e}", False
             self._last_kind = "blocked"
+        except ToolUnavailable as e:
+            out, ok = f"ERROR: {e}", False
+            self._refused[name] = f"unavailable: {e}"
+            self._last_kind = "unavailable"
         except ToolError as e:
             out, ok = f"ERROR: {e}", False
         except Exception as e:  # noqa: BLE001  a buggy tool must not crash the run
@@ -253,7 +258,7 @@ class Agent:
                 self.audit.log("blocked", step=step.id, tool=action, args=args)
             else:
                 out, ok = self.run_tool(action, args)
-                if self._last_kind in {"blocked", "declined"}:
+                if self._last_kind in {"blocked", "declined", "unavailable"}:
                     step.terminal = True
             self.ui.on_tool_result(action, out, ok)
             messages.append({"role": "user", "content": wrap_untrusted(action, out)})
@@ -313,7 +318,7 @@ class Agent:
         self.ctx.sources.clear()
         self.ctx.artifacts.clear()
         self.ctx.searches.clear()
-        self._declined.clear()
+        self._refused.clear()
         calls0, tokens0 = self.llm.calls, self.llm.prompt_tokens + self.llm.completion_tokens
         self._t0, self._calls0 = t0, calls0
         self.audit.log("task", task=task)

@@ -12,6 +12,7 @@ uv sync
 uv run flute              # interactive TUI
 uv run flute "find the next SpaceX launch date and add it to my calendar"
 uv run pytest             # offline tests, no keys or network
+uv run flute --check      # test keys, email login and Notion; sends nothing
 ```
 
 ## Layout
@@ -21,6 +22,7 @@ src/flute/
   __init__.py        version and app name
   __main__.py        python -m flute
   cli.py             argument parsing, .env loading, REPL loop
+  doctor.py          `flute --check` configuration and connection tests
   config.py          Config dataclass read from the environment
   errors.py          exception hierarchy
   security.py        Redactor, Sandbox, URL guard, untrusted-output wrapper
@@ -92,6 +94,7 @@ Dependencies point one way: `errors` and `config` at the bottom, then `security`
 | A step doing another step's work | The plan declares which state-changing tools each step may use. The executor enforces it in code; a write in an info-only step is refused. |
 | Answer contradicting what was saved | The writer is given the actual contents of files created during the run, not just step summaries, and must flag any mismatch. |
 | Duplicate side effects | Calendar events are idempotent: same title and start time returns "already exists". |
+| A run that never ends | Whole-run time and call budget (`FLUTE_MAX_SECONDS`, `FLUTE_MAX_CALLS`). On budget or Ctrl+C, flute stops and shows a partial answer built from finished steps, without another model call. |
 | Runaway loops and cost | Limits on steps, actions per step, and replans. Duplicate tool calls are detected and suppressed. |
 | Arithmetic and date errors | `calculate` uses an AST whitelist evaluator, not `eval`. `get_time` and the clock in every prompt handle dates. |
 | No record of what happened | Every call, tool result and approval decision goes to `.flute/audit.jsonl`, redacted. |
@@ -109,15 +112,9 @@ There is deliberately no `--yes` flag. Approval cannot be bypassed from config.
 - A tool that throws an unexpected exception: caught and turned into an error result. The run continues.
 - A step that runs out of budget: the model is told to finish with what it has. Otherwise the step is marked failed and replanning starts.
 
-## Lessons from real runs
+## Failures
 
-Tested against a free model, the first version failed in ways the offline tests did not catch:
-
-- The executor ignored "do only this step" and did the whole task in step 1. Later steps then redid the work, so a 4-call task took 11 calls.
-- A later step overwrote a correct note with a version number recalled from memory. The final answer still reported the correct value, because the writer only saw step summaries. The answer and the file disagreed.
-- The same calendar event was written twice.
-
-The fix in each case was to stop relying on the prompt alone: per-step tool permissions enforced in code, the writer reading the real files, and idempotent side effects. The prompt asks; the code makes sure.
+Every failure seen in real runs, with root cause, fix and regression test, is logged in [failure.md](failure.md).
 
 ## Tradeoffs worth discussing
 

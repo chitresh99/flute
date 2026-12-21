@@ -67,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog=APP, description="flute: a plan-and-execute AI agent")
     ap.add_argument("task", nargs="*", help="run one task and exit")
     ap.add_argument("--workspace", type=Path, help="where files, calendar events and logs are written")
+    ap.add_argument("--check", action="store_true",
+                    help="test keys, email login and Notion without sending anything or calling a model")
     args = ap.parse_args(argv)
 
     try:
@@ -82,4 +84,17 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as e:
         print(f"config error: {e}", file=sys.stderr)
         return 2
+    if args.check:
+        return check(cfg)
     return repl(cfg, " ".join(args.task) if args.task else None)
+
+
+def check(cfg: Config) -> int:
+    from flute.doctor import run_checks
+    ui = RichUI()
+    with ui.console.status("[magenta]checking[/]"):
+        results = run_checks(cfg)
+    for c in results:
+        mark = {True: "[green]ok  [/]", False: "[red]fail[/]", None: "[grey50]off [/]"}[c.ok]
+        ui.console.print(f"  {mark} [bold]{c.name}[/]  [grey70]{c.detail}[/]")
+    return 1 if any(c.ok is False for c in results) else 0

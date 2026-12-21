@@ -13,10 +13,11 @@ dependencies = [
     "httpx>=0.29.0",
     "openai>=3.74.1",
     "python-dotenv>=1.2.4",
+    "rich>=15.0.0",
 ]
 
 [project.scripts]
-flute = "flute:main"
+flute = "flute.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.12.21,<0.13.0"]

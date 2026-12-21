@@ -11,14 +11,11 @@ from flute.security import Redactor, Sandbox
 from flute.tools import ToolContext
 
 
-def build_runtime(
-    cfg: Config, ui: UI, llm: LLM | None = None, clock: Clock | None = None
-) -> tuple[Agent, ToolContext, Audit]:
+def build_runtime(cfg: Config, ui: UI, llm: LLM | None = None,
+                  clock: Clock | None = None) -> tuple[Agent, ToolContext, Audit]:
     redactor = Redactor(cfg.secret_values())
     sandbox = Sandbox(cfg.workspace)
-    ctx = ToolContext(
-        cfg=cfg, clock=clock or Clock(cfg.tz), redactor=redactor, sandbox=sandbox
-    )
+    ctx = ToolContext(cfg=cfg, clock=clock or Clock(cfg.tz), redactor=redactor, sandbox=sandbox)
     audit = Audit(sandbox.root / ".flute" / "audit.jsonl", redactor)
     agent = Agent(cfg, llm or OpenRouterLLM(cfg), ctx, ui, audit)
     return agent, ctx, audit

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -36,7 +37,9 @@ def repl(cfg: Config, one_shot: str | None) -> int:
     ui.banner(cfg, agent.tools, ctx.clock)
     while True:
         try:
-            line = ui.console.input("[bold #ff5f87]flute[/] [bold #af87ff]›[/] ").strip()
+            line = ui.console.input(
+                "[bold #ff5f87]flute[/] [bold #af87ff]›[/] "
+            ).strip()
         except (EOFError, KeyboardInterrupt):
             ui.console.print("\n[grey58]bye[/]")
             return 0
@@ -63,14 +66,29 @@ def repl(cfg: Config, one_shot: str | None) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog=APP, description="flute: a plan-and-execute AI agent")
+    ap = argparse.ArgumentParser(
+        prog=APP, description="flute: a plan-and-execute AI agent"
+    )
     ap.add_argument("task", nargs="*", help="run one task and exit")
-    ap.add_argument("--workspace", type=Path, help="where files, calendar events and logs are written")
+    ap.add_argument(
+        "--workspace",
+        type=Path,
+        help="where files, calendar events and logs are written",
+    )
     args = ap.parse_args(argv)
 
     try:
-        from dotenv import load_dotenv
-        load_dotenv(Path.cwd() / ".env")
+        from dotenv import find_dotenv, load_dotenv
+
+        # Search upward from the current folder, so running from a subdirectory still works.
+        # override=True: values in .env win over stale or empty variables in the shell.
+        env_path = find_dotenv(usecwd=True)
+        if env_path:
+            load_dotenv(env_path, override=True)
+            # Anchor the default workspace next to .env, not wherever the command was run.
+            os.environ.setdefault(
+                "FLUTE_WORKSPACE", str(Path(env_path).parent / "flute_workspace")
+            )
         cfg = Config.from_env(args.workspace)
     except ConfigError as e:
         print(f"config error: {e}", file=sys.stderr)

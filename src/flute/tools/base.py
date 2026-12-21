@@ -24,7 +24,8 @@ class Tool:
     description: str
     params: dict[str, Param]
     fn: Callable[..., str]
-    side_effect: bool = False
+    side_effect: bool = False  # leaves the machine: needs human approval
+    mutates: bool = False  # changes state: only allowed in steps that declare it
     available: bool = True
     unavailable_reason: str = ""
 
@@ -36,7 +37,9 @@ class Tool:
         for name, p in self.params.items():
             if name not in args or args[name] is None:
                 if p.required:
-                    raise ToolError(f"Missing required argument {name!r} for {self.name}")
+                    raise ToolError(
+                        f"Missing required argument {name!r} for {self.name}"
+                    )
                 continue
             v = args[name]
             if p.type is int and isinstance(v, str) and v.strip().lstrip("-").isdigit():
@@ -44,13 +47,19 @@ class Tool:
             if p.type is bool and isinstance(v, str):
                 v = v.strip().lower() in {"true", "1", "yes"}
             if (p.type is int and isinstance(v, bool)) or not isinstance(v, p.type):
-                raise ToolError(f"Argument {name!r} for {self.name} must be {p.type.__name__}")
+                raise ToolError(
+                    f"Argument {name!r} for {self.name} must be {p.type.__name__}"
+                )
             clean[name] = v
         return clean
 
     def signature(self) -> str:
-        ps = ", ".join(f"{n}: {p.type.__name__}{'' if p.required else ' (optional)'}" for n, p in self.params.items())
+        ps = ", ".join(
+            f"{n}: {p.type.__name__}{'' if p.required else ' (optional)'}"
+            for n, p in self.params.items()
+        )
         flag = "  [needs user approval]" if self.side_effect else ""
+        flag += "  [changes state]" if self.mutates else ""
         lines = [f"- {self.name}({ps}){flag}: {self.description}"]
         lines += [f"    {n}: {p.desc}" for n, p in self.params.items()]
         return "\n".join(lines)
@@ -62,12 +71,17 @@ class ToolContext:
     clock: Clock
     redactor: Redactor
     sandbox: Sandbox
-    sources: dict[str, str] = field(default_factory=dict)   # url -> title, for citations
-    artifacts: list[str] = field(default_factory=list)       # files the run produced
+    sources: dict[str, str] = field(default_factory=dict)  # url -> title, for citations
+    artifacts: list[str] = field(default_factory=list)  # files the run produced
     _exa: Any = None
+
+    def add_artifact(self, path: str) -> None:
+        if path not in self.artifacts:
+            self.artifacts.append(path)
 
     def exa(self) -> Any:
         if self._exa is None:
             from exa_py import Exa
+
             self._exa = Exa(api_key=self.cfg.exa_api_key)
         return self._exa

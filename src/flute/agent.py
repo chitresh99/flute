@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, ContextManager, Protocol
 
 from flute import APP, prompts
@@ -24,6 +24,9 @@ class Step:
     title: str
     instructions: str
     done_when: str = ""
+    tools: list[str] = field(
+        default_factory=list
+    )  # state-changing tools this step may use
     status: str = "pending"  # pending | running | done | failed
     result: str = ""
 
@@ -63,7 +66,7 @@ class Agent:
         self.cfg, self.llm, self.ctx, self.ui, self.audit = cfg, llm, ctx, ui, audit
         self.tools = build_tools(ctx)
 
-    # helpers
+    # ---- helpers -------------------------------------------------------------
 
     def _tool_docs(self) -> str:
         return "\n".join(t.signature() for t in self.tools.values() if t.available)
@@ -96,12 +99,13 @@ class Agent:
         self.audit.log("llm", label=label, reply=reply.content[:2000])
         return obj, reply
 
-    # planning
+    # ---- planning ------------------------------------------------------------
 
     def _validate_plan(self, obj: dict[str, Any]) -> dict[str, Any]:
         steps = obj.get("steps")
         if not isinstance(steps, list) or not steps:
             raise ValueError("'steps' must be a non-empty list")
+        mutating = {n for n, t in self.tools.items() if t.mutates and t.available}
         for s in steps:
             if (
                 not isinstance(s, dict)
@@ -109,6 +113,23 @@ class Agent:
                 or not isinstance(s.get("instructions"), str)
             ):
                 raise ValueError("each step needs string 'title' and 'instructions'")
+            tools = s.setdefault("tools", [])
+            if not isinstance(tools, list) or not all(
+                isinstance(t, str) for t in tools
+            ):
+                raise ValueError("each step's 'tools' must be a list of tool names")
+            # Read-only tools are always allowed, so drop them; reject anything unknown.
+            s["tools"] = [t for t in tools if t in mutating]
+            bad = [
+                t
+                for t in tools
+                if t not in self.tools
+                or (t not in mutating and not self.tools[t].available)
+            ]
+            if bad:
+                raise ValueError(
+                    f"unknown or unavailable tools {bad}; state-changing tools are {sorted(mutating)}"
+                )
         obj["steps"] = steps[: self.cfg.max_steps]
         return obj
 
@@ -120,6 +141,7 @@ class Agent:
                 title=s["title"].strip(),
                 instructions=s["instructions"].strip(),
                 done_when=str(s.get("done_when", "")).strip(),
+                tools=list(s.get("tools", [])),
             )
             for i, s in enumerate(raw)
         ]
@@ -161,7 +183,7 @@ class Agent:
         )
         return self._to_steps(obj["steps"], failed.id + 1)
 
-    # execution
+    # ---- execution -----------------------------------------------------------
 
     def _validate_action(self, obj: dict[str, Any]) -> dict[str, Any]:
         action = obj.get("action")
@@ -208,7 +230,20 @@ class Agent:
             )
             or "(none yet)"
         )
-        roadmap = "\n".join(f"{s.id}. {s.title}" for s in plan.steps)
+
+        def mark(s: Step) -> str:
+            return (
+                "  <- CURRENT"
+                if s is step
+                else (
+                    "  (done)"
+                    if s.status in {"done", "failed"}
+                    else "  (later, not yours)"
+                )
+            )
+
+        roadmap = "\n".join(f"{s.id}. {s.title}{mark(s)}" for s in plan.steps)
+        allowed = ", ".join(step.tools) or "none (this step only reads and reports)"
         messages: list[dict[str, Any]] = [
             {
                 "role": "system",
@@ -221,7 +256,8 @@ class Agent:
                 "content": f"User task: {task}\nGoal: {plan.goal}\n\nRoadmap:\n{roadmap}\n\n"
                 f"Results of earlier steps:\n{prior}\n\n"
                 f"CURRENT STEP {step.id}: {step.title}\nInstructions: {step.instructions}\n"
-                f"Done when: {step.done_when or 'the instructions are satisfied'}",
+                f"Done when: {step.done_when or 'the instructions are satisfied'}\n"
+                f"State-changing tools allowed in this step: {allowed}",
             },
         ]
         seen: dict[str, int] = {}
@@ -268,7 +304,16 @@ class Agent:
                 continue
 
             self.ui.on_tool_call(action, self.ctx.redactor.redact_obj(args), thought)
-            out, ok = self.run_tool(action, args)
+            if self.tools[action].mutates and action not in step.tools:
+                # Enforced in code, not just asked for in the prompt: a step may only change
+                # the world in the ways the plan declared for it.
+                out, ok = (
+                    f"ERROR: {action} is not allowed in this step (allowed: {allowed}). "
+                    "Another step is responsible for it. Finish this step instead."
+                ), False
+                self.audit.log("blocked", step=step.id, tool=action, args=args)
+            else:
+                out, ok = self.run_tool(action, args)
             self.ui.on_tool_result(action, out, ok)
             messages.append({"role": "user", "content": wrap_untrusted(action, out)})
 
@@ -277,7 +322,24 @@ class Agent:
             step.result or "Step ran out of its action budget without finishing."
         )
 
-    # synthesis
+    # ---- synthesis -----------------------------------------------------------
+
+    def _artifact_contents(self, limit: int = 1500) -> str:
+        """Show the writer what is actually on disk, so it cannot report something the files contradict."""
+        parts = []
+        for rel in self.ctx.artifacts:
+            p = self.ctx.sandbox.root / rel
+            if p.suffix == ".ics" or not p.is_file():
+                parts.append(f"- {rel}")
+                continue
+            body = truncate(
+                self.ctx.redactor.redact(
+                    p.read_text(encoding="utf-8", errors="replace")
+                ),
+                limit,
+            )
+            parts.append(f"- {rel}:\n<file_content>\n{body}\n</file_content>")
+        return "\n".join(parts)
 
     def synthesize(self, task: str, plan: Plan) -> str:
         results = "\n\n".join(
@@ -286,7 +348,7 @@ class Agent:
         sources = (
             "\n".join(f"- {t}: {u}" for u, t in self.ctx.sources.items()) or "(none)"
         )
-        files = "\n".join(f"- {a}" for a in self.ctx.artifacts) or "(none)"
+        files = self._artifact_contents() or "(none)"
         msgs = [
             {
                 "role": "system",
@@ -297,7 +359,7 @@ class Agent:
             {
                 "role": "user",
                 "content": f"Task: {task}\n\nStep results:\n{results}\n\n"
-                f"Source URLs:\n{sources}\n\nFiles created:\n{files}",
+                f"Source URLs:\n{sources}\n\nFiles created (actual contents on disk):\n{files}",
             },
         ]
         with self.ui.busy("writing answer"):
@@ -305,7 +367,7 @@ class Agent:
         self.audit.log("answer", text=reply.content[:4000])
         return self.ctx.redactor.redact(reply.content)
 
-    # main loop
+    # ---- main loop -----------------------------------------------------------
 
     def run(self, task: str) -> RunResult:
         t0 = time.monotonic()

@@ -1,0 +1,21 @@
+"""Exception hierarchy. ToolError messages are fed back to the model so it can recover."""
+
+
+class FluteError(Exception):
+    """Base class for all expected, user-presentable errors."""
+
+
+class ConfigError(FluteError):
+    pass
+
+
+class LLMError(FluteError):
+    pass
+
+
+class ToolError(FluteError):
+    """Raised by tools. The message is fed back to the model so it can recover."""
+
+
+class SecurityError(ToolError):
+    """A guardrail blocked an action. Also fed back to the model."""

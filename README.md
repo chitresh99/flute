@@ -109,9 +109,15 @@ There is deliberately no `--yes` flag. Approval cannot be bypassed from config.
 - A tool that throws an unexpected exception: caught and turned into an error result. The run continues.
 - A step that runs out of budget: the model is told to finish with what it has. Otherwise the step is marked failed and replanning starts.
 
-## Failures
+## Lessons from real runs
 
-Every failure seen in real runs, with root cause, fix and regression test, is logged in [failure.md](failure.md).
+Tested against a free model, the first version failed in ways the offline tests did not catch:
+
+- The executor ignored "do only this step" and did the whole task in step 1. Later steps then redid the work, so a 4-call task took 11 calls.
+- A later step overwrote a correct note with a version number recalled from memory. The final answer still reported the correct value, because the writer only saw step summaries. The answer and the file disagreed.
+- The same calendar event was written twice.
+
+The fix in each case was to stop relying on the prompt alone: per-step tool permissions enforced in code, the writer reading the real files, and idempotent side effects. The prompt asks; the code makes sure.
 
 ## Tradeoffs worth discussing
 

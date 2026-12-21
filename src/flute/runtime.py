@@ -17,5 +17,8 @@ def build_runtime(cfg: Config, ui: UI, llm: LLM | None = None,
     sandbox = Sandbox(cfg.workspace)
     ctx = ToolContext(cfg=cfg, clock=clock or Clock(cfg.tz), redactor=redactor, sandbox=sandbox)
     audit = Audit(sandbox.root / ".flute" / "audit.jsonl", redactor)
-    agent = Agent(cfg, llm or OpenRouterLLM(cfg), ctx, ui, audit)
+    if llm is None:
+        llm = OpenRouterLLM(cfg)
+        llm.on_retry = ui.warn
+    agent = Agent(cfg, llm, ctx, ui, audit)
     return agent, ctx, audit

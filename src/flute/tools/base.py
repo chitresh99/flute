@@ -26,6 +26,7 @@ class Tool:
     fn: Callable[..., str]
     side_effect: bool = False   # leaves the machine: needs human approval
     mutates: bool = False       # changes state: only allowed in steps that declare it
+    precheck: Callable[..., None] | None = None  # guardrails to run BEFORE asking for approval
     available: bool = True
     unavailable_reason: str = ""
 
@@ -66,6 +67,7 @@ class ToolContext:
     sandbox: Sandbox
     sources: dict[str, str] = field(default_factory=dict)   # url -> title, for citations
     artifacts: list[str] = field(default_factory=list)       # files the run produced
+    searches: list[str] = field(default_factory=list)        # queries already run this task
     _exa: Any = None
 
     def add_artifact(self, path: str) -> None:

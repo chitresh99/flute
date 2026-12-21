@@ -2,9 +2,28 @@
 
 from __future__ import annotations
 
+import re
+
 from flute.errors import ToolError
 from flute.security import check_public_url
 from flute.tools.base import Param, Tool, ToolContext
+
+
+_STOP = {"the", "a", "an", "of", "in", "on", "for", "to", "and", "is", "what", "current", "latest"}
+
+
+def _terms(query: str) -> set[str]:
+    return {t for t in re.findall(r"[a-z0-9]+", query.lower()) if t not in _STOP}
+
+
+def too_similar(query: str, previous: list[str], threshold: float = 0.75) -> str | None:
+    """Exact-match loop detection misses reworded queries. Compare term sets instead."""
+    q = _terms(query)
+    for prev in previous:
+        p = _terms(prev)
+        if q and p and len(q & p) / len(q | p) >= threshold:
+            return prev
+    return None
 
 
 def tools(ctx: ToolContext) -> list[Tool]:
@@ -12,6 +31,11 @@ def tools(ctx: ToolContext) -> list[Tool]:
 
     def web_search(query: str, num_results: int = 5) -> str:
         rd.guard_outbound("web search", query)
+        prev = too_similar(query, ctx.searches)
+        if prev:
+            raise ToolError(f"Almost the same as an earlier search ({prev!r}). Use those results, "
+                            "or if they did not answer the question, report that instead of rephrasing.")
+        ctx.searches.append(query)
         n = max(1, min(num_results, 8))
         try:
             res = ctx.exa().search(query, type="auto", num_results=n, contents={"highlights": True})

@@ -17,5 +17,9 @@ class ToolError(FluteError):
     """Raised by tools. The message is fed back to the model so it can recover."""
 
 
+class BudgetExceeded(FluteError):
+    """The run used up its time or model-call budget."""
+
+
 class SecurityError(ToolError):
     """A guardrail blocked an action. Also fed back to the model."""

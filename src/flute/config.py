@@ -52,6 +52,7 @@ class Config:
     smtp_password: str = ""
     smtp_from: str = ""
     email_allowlist: tuple[str, ...] = ()
+    user_email: str = ""  # what "me" means in "email me"
 
     tz: tzinfo = timezone.utc
     workspace: Path = Path("flute_workspace")
@@ -61,6 +62,8 @@ class Config:
     max_iters_per_step: int = 6
     max_replans: int = 2
     tool_output_chars: int = 4000
+    max_run_seconds: int = 240   # whole-run wall clock budget
+    max_run_calls: int = 30      # whole-run model request budget, retries included
 
     @classmethod
     def from_env(cls, workspace: Path | None = None) -> "Config":
@@ -79,11 +82,14 @@ class Config:
             smtp_password=_env("SMTP_PASSWORD"),
             smtp_from=_env("SMTP_FROM") or _env("SMTP_USER"),
             email_allowlist=allow,
+            user_email=_env("FLUTE_USER_EMAIL").lower(),
             tz=resolve_tz(_env("FLUTE_TIMEZONE")),
             workspace=(workspace or Path(_env("FLUTE_WORKSPACE", "flute_workspace"))).resolve(),
             max_steps=_env_int("FLUTE_MAX_STEPS", cls.max_steps),
             max_iters_per_step=_env_int("FLUTE_MAX_ITERS", cls.max_iters_per_step),
             max_replans=_env_int("FLUTE_MAX_REPLANS", cls.max_replans),
+            max_run_seconds=_env_int("FLUTE_MAX_SECONDS", cls.max_run_seconds),
+            max_run_calls=_env_int("FLUTE_MAX_CALLS", cls.max_run_calls),
         )
 
     def secret_values(self) -> list[str]:

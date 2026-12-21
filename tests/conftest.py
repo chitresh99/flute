@@ -18,6 +18,7 @@ from flute.runtime import build_runtime
 
 TZ = ZoneInfo("Asia/Kolkata")
 FIXED_NOW = datetime(2026, 12, 18, 11, 52, tzinfo=timezone.utc)  # 17:22 IST
+INTERRUPT = "<<ctrl-c>>"  # put in a FakeLLM script to simulate Ctrl+C at that call
 
 
 class FakeLLM:
@@ -33,6 +34,9 @@ class FakeLLM:
         self.seen.append(messages)
         if not self.script:
             raise LLMError("script exhausted")
+        if self.script[0] == INTERRUPT:
+            self.script.pop(0)
+            raise KeyboardInterrupt
         return LLMReply(content=self.script.pop(0), reasoning_details=[{"type": "reasoning.text", "text": "x"}])
 
 

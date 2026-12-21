@@ -22,7 +22,7 @@ LOGO = r"""
 """
 GRADIENT = ["#ff5f87", "#ff8700", "#ffd700", "#5fff87", "#5fd7ff", "#af87ff"]
 STATUS = {"pending": ("○", "grey50"), "running": ("◐", "bold yellow"),
-          "done": ("●", "bold green"), "failed": ("✗", "bold red")}
+          "done": ("●", "bold green"), "failed": ("✗", "bold red"), "skipped": ("–", "grey42")}
 
 HELP = """[bold]commands[/]
   [cyan]/help[/]    this help
@@ -110,8 +110,9 @@ class RichUI:
     def answer(self, res: RunResult, llm: LLM) -> None:
         from rich.markdown import Markdown
         from rich.panel import Panel
-        self.console.print(Panel(Markdown(res.answer), title="[bold green]answer[/]", border_style="green", padding=(1, 2)))
+        title, color = ("[bold yellow]partial answer[/]", "yellow") if res.stopped else ("[bold green]answer[/]", "green")
+        self.console.print(Panel(Markdown(res.answer), title=title, border_style=color, padding=(1, 2)))
         done = sum(s.status == "done" for s in res.plan.steps)
         self.console.print(f"[grey58]{done}/{len(res.plan.steps)} steps · {res.seconds:.1f}s · "
-                           f"{llm.calls} model calls · {llm.prompt_tokens + llm.completion_tokens} tokens"
+                           f"{res.calls} model calls · {res.tokens} tokens"
                            f"{' · files: ' + ', '.join(res.artifacts) if res.artifacts else ''}[/]\n")

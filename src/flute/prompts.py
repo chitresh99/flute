@@ -35,6 +35,10 @@ Rules:
 - If sources disagree, say so.
 - Use calculate for arithmetic and get_time for date reasoning. Never guess.
 - Never put credentials, keys or unrelated personal data into searches, emails, files or Notion pages.
+- If the information does not exist or cannot be known (for example a forecast nobody publishes), that IS the answer: finish_step with success=true and say so. Do not keep rephrasing searches.
+- A step whose job is to explain or report succeeds once it has explained: success=true.
+- If an action is blocked by a guardrail or declined by the user, do not try another way around it. Finish the step with success=false.
+- Use success=false only when a tool or action failed and the step's goal was not met.
 - If a tool fails, adjust and try a different approach; if it is impossible, finish_step with success=false and explain why."""
 
 WRITER = """You are the writer inside {app}. Current time: {now}.

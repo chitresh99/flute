@@ -72,3 +72,37 @@ def test_calendar_event_is_idempotent(make_agent):
     assert "already exists" in second
     assert len(list((agent.ctx.sandbox.root / "calendar").glob("*.ics"))) == 1
     assert agent.ctx.artifacts == ["calendar/20261222-0900-upgrade-python.ics"]
+
+
+def test_reworded_searches_are_refused():
+    """Mars: five near-identical searches across two steps. Exact-match loop detection missed them."""
+    from flute.tools.web import too_similar
+    seen = ["Mars weather forecast December 23 2026 Celsius"]
+    assert too_similar("Mars weather forecast December 23 2026 temperature Celsius", seen)
+    assert too_similar("Mars daily weather forecast December 23 2026", seen)
+    assert not too_similar("Curiosity rover REMS latest temperature reading", seen)
+
+
+def test_placeholder_recipient_is_blocked(make_agent):
+    """'email me' with no address configured: the model invented user@example.com."""
+    agent, ui, _ = make_agent(approve=True, smtp_host="h", smtp_user="u",
+                              smtp_password="p" * 10, smtp_from="u@x.com")
+    out, ok = agent.run_tool("send_email", {"to": "user@example.com", "subject": "s", "body": "b"})
+    assert not ok and "placeholder" in out
+    assert "confirm:send_email" not in ui.events  # blocked before the approval prompt
+
+
+def test_send_email_description_explains_me(make_agent):
+    agent, _, _ = make_agent(user_email="me@mine.com", smtp_host="h", smtp_user="u",
+                             smtp_password="p" * 10, smtp_from="u@x.com")
+    assert "me@mine.com" in agent.tools["send_email"].description
+    agent2, _, _ = make_agent()
+    assert "Never guess" in agent2.tools["send_email"].description
+
+
+def test_retry_delay_honours_retry_after():
+    from flute.llm import retry_delay
+    assert retry_delay(1, "7") == 7.0
+    assert retry_delay(1, "500") == 60.0          # capped
+    assert 0 < retry_delay(1, None) <= 2          # backoff with jitter
+    assert 0 < retry_delay(1, "Wed, 21 Oct 2026 07:28:00 GMT") <= 2  # date form falls back

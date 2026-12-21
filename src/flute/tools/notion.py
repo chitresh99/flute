@@ -40,8 +40,11 @@ def tools(ctx: ToolContext) -> list[Tool]:
             out.append(f"- [{item.get('object')}] {title or '(untitled)'}  id={item.get('id')}  url={item.get('url')}")
         return "\n".join(out) if out else "No pages shared with this integration match that query."
 
-    def notion_create_page(parent_page_id: str, title: str, content: str) -> str:
+    def check_page(parent_page_id: str, title: str, content: str) -> None:
         rd.guard_outbound("Notion page", title, content)
+
+    def notion_create_page(parent_page_id: str, title: str, content: str) -> str:
+        check_page(parent_page_id, title, content)
         paras = [p.strip() for p in re.split(r"\n\s*\n", content) if p.strip()]
         chunks = [p[i:i + 1900] for p in paras for i in range(0, len(p), 1900)][:100]
         blocks = [{"object": "block", "type": "paragraph",
@@ -61,5 +64,6 @@ def tools(ctx: ToolContext) -> list[Tool]:
         Tool("notion_create_page", "Create a Notion page under an existing parent page (get its id from notion_search).",
              {"parent_page_id": Param(str, True, "parent page id"), "title": Param(str, True, "page title"),
               "content": Param(str, True, "plain text; blank lines separate paragraphs")},
-             notion_create_page, side_effect=True, mutates=True, available=on, unavailable_reason=why),
+             notion_create_page, side_effect=True, mutates=True, precheck=check_page,
+             available=on, unavailable_reason=why),
     ]

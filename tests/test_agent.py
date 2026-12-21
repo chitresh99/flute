@@ -1,0 +1,102 @@
+import json
+
+PLAN = json.dumps({"goal": "Tell time and save it", "steps": [
+    {"title": "Get time", "instructions": "get current time", "done_when": "time known"},
+    {"title": "Save", "instructions": "write notes/time.md", "tools": ["write_file"], "done_when": "file exists"}]})
+
+
+def one_step(title="A"):
+    return json.dumps({"goal": "g", "steps": [{"title": title, "instructions": "do it"}]})
+
+
+def test_full_run(make_agent):
+    agent, ui, llm = make_agent([
+        PLAN,
+        '```json\n{"thought": "check clock", "action": "get_time", "args": {}}\n```',
+        'Okay. {"thought": "done", "action": "finish_step", "args": {"result": "17:22 IST", "success": true}}',
+        "I will now write the file.",  # invalid on purpose: triggers JSON repair
+        '{"thought": "save", "action": "write_file", "args": {"path": "notes/time.md", "content": "17:22"}}',
+        '{"action": "finish_step", "args": {"result": "wrote notes/time.md", "success": true}}',
+        "It is 17:22 IST. Saved to notes/time.md.",
+    ])
+    res = agent.run("what time is it, save it to a file")
+
+    assert [s.status for s in res.plan.steps] == ["done", "done"]
+    assert (agent.ctx.sandbox.root / "notes/time.md").read_text() == "17:22"
+    assert res.artifacts == ["notes/time.md"]
+    assert "17:22" in res.answer
+    assert "Friday, 18 December 2026, 17:22" in llm.seen[0][0]["content"], "planner must see local time"
+    assert any(m.get("reasoning_details") for msgs in llm.seen for m in msgs if m["role"] == "assistant")
+    assert ui.events.count("plan") == 1
+
+
+def test_failure_triggers_bounded_replanning(make_agent):
+    agent, ui, _ = make_agent([
+        one_step(),
+        '{"action": "read_file", "args": {"path": "missing.txt"}}',
+        '{"action": "finish_step", "args": {"result": "file missing", "success": false}}',
+        one_step("B"),
+        '{"action": "finish_step", "args": {"result": "explained", "success": true}}',
+        "Could not read the file.",
+    ])
+    res = agent.run("read missing.txt")
+    assert [s.status for s in res.plan.steps] == ["failed", "done"]
+    assert "replan" in ui.events and "result:read_file:False" in ui.events
+
+
+def test_loop_detection_and_step_budget(make_agent):
+    call = '{"action": "list_files", "args": {}}'
+    agent, ui, _ = make_agent([one_step(), *[call] * 6, "done"], max_iters_per_step=4, max_replans=0)
+    res = agent.run("loop forever")
+    assert res.plan.steps[0].status == "failed"
+    assert ui.events.count("call:list_files") == 1  # duplicates suppressed
+
+
+# --- regressions from real runs -------------------------------------------------------
+
+def test_step_cannot_do_a_later_steps_state_change(make_agent):
+    """Run 2: step 1 (search) also wrote the file; step 2 then overwrote it with a hallucinated value."""
+    plan = json.dumps({"goal": "g", "steps": [
+        {"title": "Search", "instructions": "find version", "tools": []},
+        {"title": "Save", "instructions": "write note", "tools": ["write_file"]}]})
+    agent, ui, _ = make_agent([
+        plan,
+        '{"action": "write_file", "args": {"path": "n.md", "content": "3.15.3"}}',   # overreach
+        '{"action": "finish_step", "args": {"result": "version 3.15.3", "success": true}}',
+        '{"action": "write_file", "args": {"path": "n.md", "content": "3.15.3"}}',
+        '{"action": "finish_step", "args": {"result": "saved", "success": true}}',
+        "done",
+    ])
+    res = agent.run("find version and save")
+    assert "result:write_file:False" in ui.events          # blocked in step 1
+    assert (agent.ctx.sandbox.root / "n.md").read_text() == "3.15.3"
+    assert res.artifacts == ["n.md"]
+
+
+def test_writer_sees_actual_file_contents(make_agent):
+    """Run 2: the answer said 3.15.3 while the file said 3.12.2. The writer must see the file."""
+    plan = json.dumps({"goal": "g", "steps": [{"title": "Save", "instructions": "x", "tools": ["write_file"]}]})
+    agent, _, llm = make_agent([
+        plan,
+        '{"action": "write_file", "args": {"path": "n.md", "content": "Python 3.12.2"}}',
+        '{"action": "finish_step", "args": {"result": "saved 3.15.3", "success": true}}',
+        "answer",
+    ])
+    agent.run("save")
+    writer_input = llm.seen[-1][-1]["content"]
+    assert "Python 3.12.2" in writer_input and "<file_content>" in writer_input
+
+
+def test_plan_rejects_unknown_tools(make_agent):
+    bad = json.dumps({"goal": "g", "steps": [{"title": "A", "instructions": "a", "tools": ["book_flight"]}]})
+    agent, _, _ = make_agent([bad, one_step(),
+                              '{"action": "finish_step", "args": {"result": "ok", "success": true}}', "done"])
+    res = agent.run("x")  # first plan is rejected, repair turn returns a valid one
+    assert res.plan.steps[0].title == "A" and res.plan.steps[0].status == "done"
+
+
+def test_read_only_tools_listed_in_plan_are_ignored(make_agent):
+    plan = json.dumps({"goal": "g", "steps": [{"title": "A", "instructions": "a", "tools": ["get_time", "write_file"]}]})
+    agent, _, _ = make_agent([plan, '{"action": "finish_step", "args": {"result": "ok", "success": true}}', "done"])
+    res = agent.run("x")
+    assert res.plan.steps[0].tools == ["write_file"]

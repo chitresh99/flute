@@ -89,6 +89,9 @@ Dependencies point one way: `errors` and `config` at the bottom, then `security`
 | File system escape | All file access is confined to the workspace. Traversal, absolute paths, symlinks out, `.env*` and the audit directory are blocked. |
 | SSRF | read_url only accepts public http(s) hosts. |
 | Wrong recipient | Single recipient per email, address validation, and an optional allowlist. |
+| A step doing another step's work | The plan declares which state-changing tools each step may use. The executor enforces it in code; a write in an info-only step is refused. |
+| Answer contradicting what was saved | The writer is given the actual contents of files created during the run, not just step summaries, and must flag any mismatch. |
+| Duplicate side effects | Calendar events are idempotent: same title and start time returns "already exists". |
 | Runaway loops and cost | Limits on steps, actions per step, and replans. Duplicate tool calls are detected and suppressed. |
 | Arithmetic and date errors | `calculate` uses an AST whitelist evaluator, not `eval`. `get_time` and the clock in every prompt handle dates. |
 | No record of what happened | Every call, tool result and approval decision goes to `.flute/audit.jsonl`, redacted. |
@@ -105,6 +108,10 @@ There is deliberately no `--yes` flag. Approval cannot be bypassed from config.
 - Unknown tools, wrong argument types, unknown arguments: returned to the model as errors it can fix.
 - A tool that throws an unexpected exception: caught and turned into an error result. The run continues.
 - A step that runs out of budget: the model is told to finish with what it has. Otherwise the step is marked failed and replanning starts.
+
+## Failures
+
+Every failure seen in real runs, with root cause, fix and regression test, is logged in [failure.md](failure.md).
 
 ## Tradeoffs worth discussing
 
